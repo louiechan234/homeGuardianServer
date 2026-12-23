@@ -1,4 +1,3 @@
-
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -6,47 +5,68 @@ const fs = require('fs');
 const app = express();
 const PORT = 3000;
 const USAGE_FILE = path.join(__dirname, 'usage_data.json');
+const LOCK_FILE = path.join(__dirname, 'locked_apps.json');
 
 app.use(express.json({ limit: '50mb' }));
 
 let appIcons = {};
 let latestKidStatus = "Unknown";
-let latestAppsData = []; // ✅ 新增：儲存最新的 App 列表
-let lockedApps = []; 
+let latestAppsData = [];
 
-// 1. 接收 App 上傳
+function loadLockedApps() {
+    try {
+        if (fs.existsSync(LOCK_FILE)) {
+            const raw = fs.readFileSync(LOCK_FILE, 'utf8');
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) return arr;
+        }
+    } catch (e) {
+        console.error('讀取 locked_apps.json 失敗:', e);
+    }
+    return [];
+}
+
+function saveLockedApps() {
+    try {
+        fs.writeFileSync(LOCK_FILE, JSON.stringify(lockedApps, null, 2), 'utf8');
+    } catch (e) {
+        console.error('寫入 locked_apps.json 失敗:', e);
+    }
+}
+
+let lockedApps = loadLockedApps();
+
 app.post('/data', (req, res) => {
     try {
         const now = new Date();
         const uploadTime = now.toLocaleString('zh-TW', { timeZone: 'Asia/Hong_Kong' });
-        
+
         if (req.body.rawData) {
-            latestAppsData = req.body.rawData; // ✅ 更新列表
+            latestAppsData = req.body.rawData;
             req.body.rawData.forEach(app => {
                 if (app.iconBase64 && app.iconBase64 !== "") {
                     appIcons[app.packageName] = app.iconBase64;
                 }
             });
         }
-        
+
         if (req.body.currentActiveApp) {
             latestKidStatus = req.body.currentActiveApp;
         }
 
         const dataToSave = {
             uploadTime: uploadTime,
-            currentActiveApp: req.body.currentActiveApp, 
-            data: req.body.rawData 
+            currentActiveApp: req.body.currentActiveApp,
+            data: req.body.rawData
         };
         fs.writeFileSync(USAGE_FILE, JSON.stringify(dataToSave, null, 4), 'utf8');
-        
+
         res.status(200).json({ message: "OK" });
     } catch (error) {
         res.status(500).json({ error: "伺服器儲存失敗" });
     }
 });
 
-//查看存下來的原始 JSON 檔案
 app.get('/view_data', (req, res) => {
     if (fs.existsSync(USAGE_FILE)) {
         res.sendFile(USAGE_FILE);
@@ -55,9 +75,7 @@ app.get('/view_data', (req, res) => {
     }
 });
 
-// ✅ 新增：提供給控制台的完整 App 列表 API
 app.get('/get_all_apps', (req, res) => {
-    // 遍歷最新數據，標記是否已鎖定
     const apps = latestAppsData.map(app => ({
         packageName: app.packageName,
         appName: app.appName,
@@ -67,16 +85,14 @@ app.get('/get_all_apps', (req, res) => {
     res.json(apps);
 });
 
-// 取得小孩最新狀態
 app.get('/get_kid_status', (req, res) => {
     res.json({ currentActiveApp: latestKidStatus });
 });
 
-// 取得特定 App 的圖片 (轉換為真實圖片檔案)
 app.get('/get_icon/:package', (req, res) => {
     const pkg = req.params.package;
     const base64String = appIcons[pkg];
-    
+
     if (base64String && base64String.includes('base64,')) {
         const base64Data = base64String.split('base64,')[1];
         const imgBuffer = Buffer.from(base64Data, 'base64');
@@ -87,21 +103,25 @@ app.get('/get_icon/:package', (req, res) => {
     }
 });
 
-// 鎖定/解鎖 API (保持不變)
 app.get('/lock', (req, res) => {
     const pkg = req.query.package;
-    if (pkg && !lockedApps.includes(pkg)) lockedApps.push(pkg);
+    if (pkg && !lockedApps.includes(pkg)) {
+        lockedApps.push(pkg);
+        saveLockedApps();
+    }
     res.send("OK");
 });
 
 app.get('/unlock', (req, res) => {
     const pkg = req.query.package;
     lockedApps = lockedApps.filter(app => app !== pkg);
+    saveLockedApps();
     res.send("OK");
 });
 
 app.get('/unlock_all', (req, res) => {
     lockedApps = [];
+    saveLockedApps();
     res.send("OK");
 });
 
@@ -115,4 +135,5 @@ app.get('/admin', (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running at http://0.0.0.0:${PORT}`);
+    console.log(`已載入 ${lockedApps.length} 個鎖定 App:`, lockedApps);
 });
